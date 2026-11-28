@@ -44,3 +44,13 @@ Feature: Quotes Lifecycle and Digital Budget Approvals
       """
     Then the response status code should be 409
     And the JSON response should contain an error message indicating approved quotes cannot be edited
+
+  @US19 @happy-path @b2c-customer
+  # User Story: US19 - Allow customer to list their quotes via /me and approve or cancel
+  Scenario: Authenticated customer lists their quotes and approves a pending quote
+    Given an authenticated user with role "CUSTOMER" and userId "customer-uuid-01" in tenant "tenant-lima-01"
+    When the client sends a "GET" request to "/api/v1/quotes/me"
+    Then the response status code should be 200
+    When the client sends a "POST" request to "/api/v1/quotes/quote-uuid-01/approvals"
+    Then the response status code should be 200
+    And the JSON response field "status" should equal "APPROVED"
