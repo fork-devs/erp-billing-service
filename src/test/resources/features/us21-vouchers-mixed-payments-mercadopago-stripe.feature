@@ -33,3 +33,19 @@ Feature: Vouchers, Mixed Payments, and Digital Payment Gateways
     When the client sends a "POST" request to "/api/v1/payments/mercadopago/webhooks" with an invalid "x-signature" header
     Then the response status code should be 401
     And the JSON response should contain an error message indicating invalid webhook signature
+
+  @US21 @happy-path @mercadopago-b2c
+  # User Story: US21 - Create Mercado Pago preference or MERCADO_PAGO session as a customer
+  Scenario: Customer creates a MERCADO_PAGO payment session for an approved quote
+    Given an authenticated user with role "CUSTOMER" in tenant "tenant-lima-01"
+    And an approved quote "quote-approved-01"
+    When the client sends a "POST" request to "/api/v1/payments/sessions" with JSON payload:
+      """
+      {
+        "quoteId": "quote-approved-01",
+        "provider": "MERCADOPAGO"
+      }
+      """
+    Then the response status code should be 201
+    And the JSON response field "provider" should equal "MERCADO_PAGO"
+    And the JSON response field "currency" should equal "PEN"
