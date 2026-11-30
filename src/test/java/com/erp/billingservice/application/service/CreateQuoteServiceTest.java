@@ -130,12 +130,12 @@ class CreateQuoteServiceTest {
     }
 
     @Test
-    @DisplayName("Should reject quote creation if work order is not completed")
-    void shouldRejectWhenWorkOrderNotCompleted() {
+    @DisplayName("Should reject quote creation if work order is cancelled or rejected")
+    void shouldRejectWhenWorkOrderCancelledOrRejected() {
         when(quoteRepository.findByWorkOrderId(workOrderId)).thenReturn(Optional.empty());
 
         WorkOrderClientPort.WorkOrderDetail workOrder = new WorkOrderClientPort.WorkOrderDetail(
-                workOrderId, "OT-001", "IN_PROGRESS", branchId, UUID.randomUUID(),
+                workOrderId, "OT-001", "CANCELLED", branchId, UUID.randomUUID(),
                 "John Doe", "12345678", List.of()
         );
         when(workOrderClient.getWorkOrder(workOrderId)).thenReturn(Optional.of(workOrder));
@@ -146,6 +146,6 @@ class CreateQuoteServiceTest {
 
         assertThatThrownBy(() -> quoteService.createQuote(command))
                 .isInstanceOf(DomainValidationException.class)
-                .hasMessageContaining("Work order must be COMPLETED");
+                .hasMessageContaining("terminal status");
     }
 }
