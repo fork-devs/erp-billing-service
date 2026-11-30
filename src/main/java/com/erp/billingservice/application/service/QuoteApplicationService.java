@@ -67,8 +67,10 @@ public class QuoteApplicationService implements CreateQuoteUseCase, ManageQuoteU
         WorkOrderClientPort.WorkOrderDetail workOrder = workOrderClient.getWorkOrder(command.workOrderId())
                 .orElseThrow(() -> new QuoteNotFoundException("Work order not found with ID: " + command.workOrderId()));
 
-        if (!"COMPLETED".equalsIgnoreCase(workOrder.status()) && !"CLOSED".equalsIgnoreCase(workOrder.status())) {
-            throw new DomainValidationException("Work order must be COMPLETED to generate quote, current status: " + workOrder.status());
+        if ("CANCELLED".equalsIgnoreCase(workOrder.status())
+                || "CANCELED".equalsIgnoreCase(workOrder.status())
+                || "REJECTED".equalsIgnoreCase(workOrder.status())) {
+            throw new DomainValidationException("Cannot generate quote for work order in terminal status: " + workOrder.status());
         }
 
         List<QuoteItem> quoteItems = new ArrayList<>();

@@ -7,8 +7,11 @@ import io.github.resilience4j.retry.annotation.Retry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -43,10 +46,14 @@ public class WorkOrderClientAdapter implements WorkOrderClientPort {
     public Optional<WorkOrderDetail> getWorkOrder(UUID workOrderId) {
         UUID tenantId = TenantContextHolder.getTenantId();
         try {
-            WorkOrderApiResponse response = restClient.get()
+            RestClient.RequestHeadersSpec<?> spec = restClient.get()
                     .uri("/api/v1/work-orders/{id}", workOrderId)
-                    .header("X-Tenant-ID", tenantId != null ? tenantId.toString() : "")
-                    .retrieve()
+                    .header("X-Tenant-ID", tenantId != null ? tenantId.toString() : "");
+            String authHeader = resolveAuthorizationHeader();
+            if (authHeader != null) {
+                spec = spec.header(HttpHeaders.AUTHORIZATION, authHeader);
+            }
+            WorkOrderApiResponse response = spec.retrieve()
                     .body(WorkOrderApiResponse.class);
 
             if (response == null) {
@@ -67,6 +74,38 @@ public class WorkOrderClientAdapter implements WorkOrderClientPort {
                     ));
                 }
             }
+            if (response.tasks() != null) {
+                for (WorkOrderTaskApiResponse task : response.tasks()) {
+                    BigDecimal productsSum = BigDecimal.ZERO;
+                    if (task.products() != null) {
+                        for (TaskProductApiResponse p : task.products()) {
+                            BigDecimal qty = p.quantity() != null ? new BigDecimal(p.quantity()) : BigDecimal.ONE;
+                            BigDecimal unit = p.unitPrice() != null ? p.unitPrice() : BigDecimal.ZERO;
+                            BigDecimal sub = p.totalAmount() != null ? p.totalAmount() : unit.multiply(qty);
+                            productsSum = productsSum.add(sub);
+                            items.add(new WorkOrderItem(
+                                    "PRODUCT",
+                                    "Repuesto " + (p.productId() != null ? p.productId() : ""),
+                                    qty,
+                                    unit,
+                                    sub
+                            ));
+                        }
+                    }
+                    BigDecimal taskTotal = task.totalAmount() != null ? task.totalAmount() : BigDecimal.ZERO;
+                    BigDecimal laborAmount = taskTotal.subtract(productsSum);
+                    if (laborAmount.compareTo(BigDecimal.ZERO) > 0 || (task.products() == null || task.products().isEmpty())) {
+                        BigDecimal unitLabor = laborAmount.compareTo(BigDecimal.ZERO) > 0 ? laborAmount : BigDecimal.ZERO;
+                        items.add(new WorkOrderItem(
+                                "SERVICE",
+                                task.description() != null ? task.description() : "Servicio de taller",
+                                BigDecimal.ONE,
+                                unitLabor,
+                                unitLabor
+                        ));
+                    }
+                }
+            }
 
             return Optional.of(new WorkOrderDetail(
                     response.orderId(),
@@ -84,6 +123,17 @@ public class WorkOrderClientAdapter implements WorkOrderClientPort {
         }
     }
 
+    private static String resolveAuthorizationHeader() {
+        var attrs = RequestContextHolder.getRequestAttributes();
+        if (attrs instanceof ServletRequestAttributes servletAttrs) {
+            String header = servletAttrs.getRequest().getHeader(HttpHeaders.AUTHORIZATION);
+            if (header != null && !header.isBlank()) {
+                return header;
+            }
+        }
+        return null;
+    }
+
     public Optional<WorkOrderDetail> getWorkOrderFallback(UUID workOrderId, Throwable t) {
         log.warn("Fallback triggered for getWorkOrder {}: {}", workOrderId, t.getMessage());
         return Optional.empty();
@@ -95,12 +145,27 @@ public class WorkOrderClientAdapter implements WorkOrderClientPort {
             String status,
             UUID branchId,
             UUID customerId,
-            List<WorkOrderItemApiResponse> items
+            List<WorkOrderItemApiResponse> items,
+            List<WorkOrderTaskApiResponse> tasks
     ) {}
 
     public record WorkOrderItemApiResponse(
             UUID sparePartId,
             Integer quantity,
             BigDecimal laborPrice
+    ) {}
+
+    public record WorkOrderTaskApiResponse(
+            UUID id,
+            String description,
+            BigDecimal totalAmount,
+            List<TaskProductApiResponse> products
+    ) {}
+
+    public record TaskProductApiResponse(
+            UUID productId,
+            Integer quantity,
+            BigDecimal unitPrice,
+            BigDecimal totalAmount
     ) {}
 }
