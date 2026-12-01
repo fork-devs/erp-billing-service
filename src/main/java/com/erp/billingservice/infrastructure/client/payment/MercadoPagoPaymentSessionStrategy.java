@@ -59,23 +59,18 @@ public class MercadoPagoPaymentSessionStrategy implements PaymentSessionStrategy
         }
 
         if (quoteId != null && paymentIntentRepository != null && TenantContextHolder.getTenantId() != null) {
-            Instant now = Instant.now();
-            paymentIntentRepository.save(new PaymentIntentJpaEntity(
-                    UUID.randomUUID(),
+            paymentIntentRepository.upsertPending(
                     TenantContextHolder.getTenantId(),
                     quoteId,
                     preferenceId,
                     extRef,
                     amount,
                     "PEN",
-                    "PENDING",
                     "BOLETA",
                     "DNI",
                     "00000000",
-                    "Customer",
-                    now,
-                    now
-            ));
+                    "Customer"
+            );
         }
 
         return new PaymentSessionResult(

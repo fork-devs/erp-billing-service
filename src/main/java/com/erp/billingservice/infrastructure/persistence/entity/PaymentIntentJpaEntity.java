@@ -82,8 +82,10 @@ public class PaymentIntentJpaEntity {
     public UUID getTenantId() { return tenantId; }
     public UUID getQuoteId() { return quoteId; }
     public String getPreferenceId() { return preferenceId; }
+    public void setPreferenceId(String preferenceId) { this.preferenceId = preferenceId; }
     public String getExternalReference() { return externalReference; }
     public BigDecimal getAmount() { return amount; }
+    public void setAmount(BigDecimal amount) { this.amount = amount; }
     public String getCurrency() { return currency; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
