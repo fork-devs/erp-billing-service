@@ -68,7 +68,7 @@ public class QuoteController {
     @GetMapping
     @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR', 'TECHNICIAN', 'MECANICO')")
     public ResponseEntity<List<QuoteResponse>> listQuotes(
-            @RequestParam UUID branchId,
+            @RequestParam(required = false) UUID branchId,
             @RequestParam(required = false) QuoteStatus status
     ) {
         List<Quote> quotes = manageQuoteUseCase.listQuotes(branchId, status);

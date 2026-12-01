@@ -134,6 +134,36 @@ public class WorkOrderClientAdapter implements WorkOrderClientPort {
         return null;
     }
 
+    @Override
+    public List<UUID> listMyWorkOrderIds() {
+        UUID tenantId = TenantContextHolder.getTenantId();
+        try {
+            RestClient.RequestHeadersSpec<?> spec = restClient.get()
+                    .uri("/api/v1/work-orders/me")
+                    .header("X-Tenant-ID", tenantId != null ? tenantId.toString() : "");
+            String authHeader = resolveAuthorizationHeader();
+            if (authHeader != null) {
+                spec = spec.header(HttpHeaders.AUTHORIZATION, authHeader);
+            }
+            WorkOrderIdItem[] response = spec.retrieve().body(WorkOrderIdItem[].class);
+            if (response == null) {
+                return List.of();
+            }
+            List<UUID> ids = new ArrayList<>();
+            for (WorkOrderIdItem item : response) {
+                if (item != null && item.orderId() != null) {
+                    ids.add(item.orderId());
+                }
+            }
+            return ids;
+        } catch (Exception ex) {
+            log.warn("Failed to list customer work orders via /me: {}", ex.getMessage());
+            return List.of();
+        }
+    }
+
+    private record WorkOrderIdItem(UUID orderId) {}
+
     public Optional<WorkOrderDetail> getWorkOrderFallback(UUID workOrderId, Throwable t) {
         log.warn("Fallback triggered for getWorkOrder {}: {}", workOrderId, t.getMessage());
         return Optional.empty();
