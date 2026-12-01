@@ -130,6 +130,11 @@ public class QuoteApplicationService implements CreateQuoteUseCase, ManageQuoteU
     @Override
     @Transactional(readOnly = true)
     public List<Quote> listQuotes(UUID branchId, QuoteStatus status) {
+        if (branchId == null) {
+            return quoteRepository.findAll().stream()
+                    .filter(q -> status == null || status == q.getStatus())
+                    .toList();
+        }
         return quoteRepository.findByBranchId(branchId, status);
     }
 
@@ -139,10 +144,12 @@ public class QuoteApplicationService implements CreateQuoteUseCase, ManageQuoteU
         if (userId == null) {
             return List.of();
         }
+        java.util.Set<UUID> myOrderIds = java.util.Set.copyOf(workOrderClient.listMyWorkOrderIds());
         return quoteRepository.findAll().stream()
-                .filter(q -> workOrderClient.getWorkOrder(q.getWorkOrderId())
-                        .map(wo -> userId.equals(wo.customerId()))
-                        .orElse(false))
+                .filter(q -> myOrderIds.contains(q.getWorkOrderId())
+                        || workOrderClient.getWorkOrder(q.getWorkOrderId())
+                                .map(wo -> userId.equals(wo.customerId()))
+                                .orElse(false))
                 .toList();
     }
 

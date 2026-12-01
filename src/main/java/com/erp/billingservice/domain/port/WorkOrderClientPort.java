@@ -8,6 +8,10 @@ import java.util.UUID;
 public interface WorkOrderClientPort {
     Optional<WorkOrderDetail> getWorkOrder(UUID workOrderId);
 
+    default List<UUID> listMyWorkOrderIds() {
+        return List.of();
+    }
+
     record WorkOrderDetail(
             UUID orderId,
             String number,
