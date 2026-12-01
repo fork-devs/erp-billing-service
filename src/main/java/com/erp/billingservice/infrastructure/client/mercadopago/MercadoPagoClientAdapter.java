@@ -10,6 +10,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Component
@@ -74,6 +77,61 @@ public class MercadoPagoClientAdapter implements MercadoPagoClientPort {
         log.warn("Fallback triggered for Mercado Pago payment {}: {}", paymentId, t.getMessage());
         return Optional.empty();
     }
+
+    @Override
+    public Optional<PreferenceCreation> createPreference(
+            String title,
+            BigDecimal amount,
+            String currency,
+            String externalReference,
+            String notificationUrl
+    ) {
+        if (accessToken == null || accessToken.isBlank() || "mock-token".equals(accessToken)) {
+            return Optional.empty();
+        }
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("title", title != null && !title.isBlank() ? title : "DriveOS Workshop Service");
+        item.put("quantity", 1);
+        item.put("currency_id", currency != null && !currency.isBlank() ? currency : "PEN");
+        item.put("unit_price", amount);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("items", List.of(item));
+        if (externalReference != null && !externalReference.isBlank()) {
+            payload.put("external_reference", externalReference);
+        }
+        if (notificationUrl != null && !notificationUrl.isBlank()) {
+            payload.put("notification_url", notificationUrl);
+        }
+
+        try {
+            MercadoPagoPreferenceResponse response = restClient.post()
+                    .uri("/checkout/preferences")
+                    .header("Authorization", "Bearer " + accessToken)
+                    .body(payload)
+                    .retrieve()
+                    .body(MercadoPagoPreferenceResponse.class);
+            if (response == null || response.id() == null || response.id().isBlank()) {
+                throw new IllegalStateException("Mercado Pago returned empty preference response");
+            }
+            return Optional.of(new PreferenceCreation(
+                    response.id(),
+                    response.initPoint(),
+                    response.sandboxInitPoint()
+            ));
+        } catch (Exception e) {
+            log.error("Failed to create Mercado Pago preference for externalReference={}: {}", externalReference, e.getMessage());
+            throw new IllegalStateException("Failed to create Mercado Pago preference: " + e.getMessage(), e);
+        }
+    }
+
+    public record MercadoPagoPreferenceResponse(
+            String id,
+            @com.fasterxml.jackson.annotation.JsonProperty("init_point")
+            String initPoint,
+            @com.fasterxml.jackson.annotation.JsonProperty("sandbox_init_point")
+            String sandboxInitPoint
+    ) {}
 
     public record MercadoPagoPaymentResponse(
             Long id,
