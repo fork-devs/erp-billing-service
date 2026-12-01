@@ -83,23 +83,18 @@ public class MercadoPagoPreferenceController {
         }
 
         if (paymentIntentRepository != null && TenantContextHolder.getTenantId() != null) {
-            Instant now = Instant.now();
-            paymentIntentRepository.save(new PaymentIntentJpaEntity(
-                    UUID.randomUUID(),
+            paymentIntentRepository.upsertPending(
                     TenantContextHolder.getTenantId(),
                     quoteId,
                     preferenceId,
                     externalRef,
                     amount,
                     "PEN",
-                    "PENDING",
                     request != null && request.get("type") != null ? String.valueOf(request.get("type")) : "RECEIPT",
                     request != null && request.get("customerDocumentType") != null ? String.valueOf(request.get("customerDocumentType")) : "DNI",
                     request != null && request.get("customerDocumentNumber") != null ? String.valueOf(request.get("customerDocumentNumber")) : "00000000",
-                    request != null && request.get("customerName") != null ? String.valueOf(request.get("customerName")) : "Customer",
-                    now,
-                    now
-            ));
+                    request != null && request.get("customerName") != null ? String.valueOf(request.get("customerName")) : "Customer"
+            );
         }
 
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
