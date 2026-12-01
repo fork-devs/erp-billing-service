@@ -4,6 +4,7 @@ import com.erp.billingservice.application.usecase.ManageQuoteUseCase;
 import com.erp.billingservice.domain.exception.DomainValidationException;
 import com.erp.billingservice.domain.model.Quote;
 import com.erp.billingservice.domain.model.QuoteStatus;
+import com.erp.billingservice.domain.port.MercadoPagoClientPort;
 import com.erp.billingservice.infrastructure.persistence.entity.PaymentIntentJpaEntity;
 import com.erp.billingservice.infrastructure.persistence.repository.SpringDataPaymentIntentRepository;
 import com.erp.billingservice.infrastructure.persistence.rls.TenantContextHolder;
@@ -27,6 +28,9 @@ public class MercadoPagoPreferenceController {
 
     private final ManageQuoteUseCase manageQuoteUseCase;
     private final SpringDataPaymentIntentRepository paymentIntentRepository;
+
+    @Autowired(required = false)
+    private MercadoPagoClientPort mercadoPagoClient;
 
     public MercadoPagoPreferenceController() {
         this(null, null);
@@ -58,7 +62,25 @@ public class MercadoPagoPreferenceController {
         }
 
         String preferenceId = "pref-" + UUID.randomUUID();
+        String initPoint = "https://www.mercadopago.com.pe/checkout/v1/redirect?pref_id=" + preferenceId;
+        String sandboxInitPoint = "https://sandbox.mercadopago.com.pe/checkout/v1/redirect?pref_id=" + preferenceId;
         String externalRef = quoteId.toString();
+
+        if (mercadoPagoClient != null) {
+            String title = request != null && request.get("description") != null
+                    ? String.valueOf(request.get("description"))
+                    : "DriveOS Quote " + quoteId;
+            var created = mercadoPagoClient.createPreference(title, amount, "PEN", externalRef, null);
+            if (created.isPresent()) {
+                preferenceId = created.get().preferenceId();
+                if (created.get().initPoint() != null) {
+                    initPoint = created.get().initPoint();
+                }
+                if (created.get().sandboxInitPoint() != null) {
+                    sandboxInitPoint = created.get().sandboxInitPoint();
+                }
+            }
+        }
 
         if (paymentIntentRepository != null && TenantContextHolder.getTenantId() != null) {
             Instant now = Instant.now();
@@ -82,8 +104,8 @@ public class MercadoPagoPreferenceController {
 
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
                 "preferenceId", preferenceId,
-                "initPoint", "https://www.mercadopago.com.pe/checkout/v1/redirect?pref_id=" + preferenceId,
-                "sandboxInitPoint", "https://sandbox.mercadopago.com.pe/checkout/v1/redirect?pref_id=" + preferenceId,
+                "initPoint", initPoint,
+                "sandboxInitPoint", sandboxInitPoint,
                 "amount", amount,
                 "currency", "PEN",
                 "externalReference", externalRef
