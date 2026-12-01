@@ -8,13 +8,16 @@ import com.erp.billingservice.interfaces.rest.dto.CreateQuoteRequest;
 import com.erp.billingservice.interfaces.rest.dto.QuoteResponse;
 import com.erp.billingservice.interfaces.rest.dto.UpdateQuoteDiscountRequest;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @RestController
@@ -46,7 +49,8 @@ public class QuoteController {
     @GetMapping("/me")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<QuoteResponse>> listMyQuotes(
-            org.springframework.security.core.Authentication auth) {
+            org.springframework.security.core.Authentication auth,
+            @RequestParam(required = false) Instant updatedSince) {
         UUID userId = null;
         if (auth != null && auth.getName() != null) {
             try {
@@ -54,6 +58,7 @@ public class QuoteController {
             } catch (IllegalArgumentException ignored) {}
         }
         return ResponseEntity.ok(manageQuoteUseCase.listMyQuotes(userId).stream()
+                .filter(q -> updatedSince == null || !lastUpdatedAt(q).isBefore(updatedSince))
                 .map(QuoteResponse::from)
                 .toList());
     }
@@ -62,27 +67,57 @@ public class QuoteController {
     @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR', 'TECHNICIAN', 'MECANICO')")
     public ResponseEntity<QuoteResponse> getQuote(@PathVariable UUID id) {
         Quote quote = manageQuoteUseCase.getQuote(id);
-        return ResponseEntity.ok(QuoteResponse.from(quote));
+        return ResponseEntity.ok()
+                .eTag(computeETag(quote))
+                .body(QuoteResponse.from(quote));
     }
 
     @GetMapping
     @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR', 'TECHNICIAN', 'MECANICO')")
     public ResponseEntity<List<QuoteResponse>> listQuotes(
             @RequestParam(required = false) UUID branchId,
-            @RequestParam(required = false) QuoteStatus status
+            @RequestParam(required = false) QuoteStatus status,
+            @RequestParam(required = false) Instant updatedSince
     ) {
         List<Quote> quotes = manageQuoteUseCase.listQuotes(branchId, status);
-        return ResponseEntity.ok(quotes.stream().map(QuoteResponse::from).toList());
+        return ResponseEntity.ok(quotes.stream()
+                .filter(q -> updatedSince == null || !lastUpdatedAt(q).isBefore(updatedSince))
+                .map(QuoteResponse::from).toList());
     }
 
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR')")
     public ResponseEntity<QuoteResponse> updateDiscount(
             @PathVariable UUID id,
+            @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
             @Valid @RequestBody UpdateQuoteDiscountRequest request
     ) {
+        if (ifMatch != null && !ifMatch.isBlank()) {
+            Quote existing = manageQuoteUseCase.getQuote(id);
+            if (!ifMatch.trim().equals(computeETag(existing))) {
+                return ResponseEntity.status(HttpStatus.PRECONDITION_FAILED).build();
+            }
+        }
         Quote updated = manageQuoteUseCase.updateDiscount(id, request.discountPercentage(), request.notes());
-        return ResponseEntity.ok(QuoteResponse.from(updated));
+        return ResponseEntity.ok()
+                .eTag(computeETag(updated))
+                .body(QuoteResponse.from(updated));
+    }
+
+    private static Instant lastUpdatedAt(Quote quote) {
+        Instant latest = quote.getCreatedAt() != null ? quote.getCreatedAt() : Instant.EPOCH;
+        if (quote.getApprovedAt() != null && quote.getApprovedAt().isAfter(latest)) {
+            latest = quote.getApprovedAt();
+        }
+        if (quote.getCanceledAt() != null && quote.getCanceledAt().isAfter(latest)) {
+            latest = quote.getCanceledAt();
+        }
+        return latest;
+    }
+
+    private static String computeETag(Quote quote) {
+        int hash = Objects.hash(quote.getDiscountPercentage(), quote.getTotalAmount(), quote.getStatus());
+        return "\"" + lastUpdatedAt(quote).toEpochMilli() + "-" + quote.getStatus().name() + "-" + hash + "\"";
     }
 
     @PutMapping("/{id}/sync")
