@@ -19,8 +19,11 @@ import com.erp.billingservice.domain.port.WorkOrderClientPort;
 import com.erp.billingservice.infrastructure.persistence.rls.TenantContextHolder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
@@ -28,6 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Service
 public class QuoteApplicationService implements CreateQuoteUseCase, ManageQuoteUseCase {
@@ -38,6 +42,8 @@ public class QuoteApplicationService implements CreateQuoteUseCase, ManageQuoteU
     private final WorkOrderClientPort workOrderClient;
     private final OutboxRepositoryPort outboxRepository;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate writeTransactionTemplate;
+    private final TransactionTemplate readTransactionTemplate;
 
     public QuoteApplicationService(
             QuoteRepositoryPort quoteRepository,
@@ -45,24 +51,46 @@ public class QuoteApplicationService implements CreateQuoteUseCase, ManageQuoteU
             OutboxRepositoryPort outboxRepository,
             ObjectMapper objectMapper
     ) {
+        this(quoteRepository, workOrderClient, outboxRepository, objectMapper, null);
+    }
+
+    @Autowired
+    public QuoteApplicationService(
+            QuoteRepositoryPort quoteRepository,
+            WorkOrderClientPort workOrderClient,
+            OutboxRepositoryPort outboxRepository,
+            ObjectMapper objectMapper,
+            PlatformTransactionManager transactionManager
+    ) {
         this.quoteRepository = quoteRepository;
         this.workOrderClient = workOrderClient;
         this.outboxRepository = outboxRepository;
         this.objectMapper = objectMapper;
+        if (transactionManager != null) {
+            this.writeTransactionTemplate = new TransactionTemplate(transactionManager);
+            TransactionTemplate readTemplate = new TransactionTemplate(transactionManager);
+            readTemplate.setReadOnly(true);
+            this.readTransactionTemplate = readTemplate;
+        } else {
+            this.writeTransactionTemplate = null;
+            this.readTransactionTemplate = null;
+        }
     }
 
     @Override
-    @Transactional
     public Quote createQuote(CreateQuoteCommand command) {
         UUID tenantId = TenantContextHolder.getTenantId();
         if (tenantId == null) {
             throw new TenantContextMissingException("Tenant context is required to create a quote");
         }
 
-        Optional<Quote> existing = quoteRepository.findByWorkOrderId(command.workOrderId());
-        if (existing.isPresent() && existing.get().getStatus() != QuoteStatus.CANCELED) {
-            throw new QuoteConflictException("Work order " + command.workOrderId() + " already has an associated quote");
-        }
+        executeInReadTransaction(() -> {
+            Optional<Quote> existing = quoteRepository.findByWorkOrderId(command.workOrderId());
+            if (existing.isPresent() && existing.get().getStatus() != QuoteStatus.CANCELED) {
+                throw new QuoteConflictException("Work order " + command.workOrderId() + " already has an associated quote");
+            }
+            return null;
+        });
 
         WorkOrderClientPort.WorkOrderDetail workOrder = workOrderClient.getWorkOrder(command.workOrderId())
                 .orElseThrow(() -> new QuoteNotFoundException("Work order not found with ID: " + command.workOrderId()));
@@ -73,51 +101,33 @@ public class QuoteApplicationService implements CreateQuoteUseCase, ManageQuoteU
             throw new DomainValidationException("Cannot generate quote for work order in terminal status: " + workOrder.status());
         }
 
-        List<QuoteItem> quoteItems = new ArrayList<>();
-        if (workOrder.items() != null) {
-            for (WorkOrderClientPort.WorkOrderItem item : workOrder.items()) {
-                QuoteItemType type;
-                try {
-                    type = QuoteItemType.valueOf(item.type().toUpperCase());
-                } catch (Exception e) {
-                    type = QuoteItemType.SERVICE;
-                }
-                quoteItems.add(new QuoteItem(
-                        UUID.randomUUID(),
-                        tenantId,
-                        null,
-                        type,
-                        item.description() != null ? item.description() : "Item",
-                        item.quantity() != null ? item.quantity() : BigDecimal.ONE,
-                        item.unitPrice() != null ? item.unitPrice() : BigDecimal.ZERO,
-                        item.subtotal()
-                ));
-            }
-        }
+        List<QuoteItem> quoteItems = mapWorkOrderItems(tenantId, null, workOrder.items());
 
-        Quote quote = Quote.create(
-                tenantId,
-                command.workOrderId(),
-                command.branchId(),
-                command.discountPercentage(),
-                command.notes(),
-                quoteItems
-        );
+        return executeInWriteTransaction(() -> {
+            Quote quote = Quote.create(
+                    tenantId,
+                    command.workOrderId(),
+                    command.branchId(),
+                    command.discountPercentage(),
+                    command.notes(),
+                    quoteItems
+            );
 
-        Quote saved = quoteRepository.save(quote);
+            Quote saved = quoteRepository.save(quote);
 
-        QuoteCreatedEvent event = QuoteCreatedEvent.of(
-                saved.getTenantId(),
-                saved.getId(),
-                saved.getWorkOrderId(),
-                saved.getBranchId(),
-                saved.getSubtotalAmount(),
-                saved.getDiscountPercentage(),
-                saved.getTotalAmount()
-        );
-        saveOutboxEvent(saved.getTenantId(), saved.getId(), event.eventId(), "QuoteCreated", event);
+            QuoteCreatedEvent event = QuoteCreatedEvent.of(
+                    saved.getTenantId(),
+                    saved.getId(),
+                    saved.getWorkOrderId(),
+                    saved.getBranchId(),
+                    saved.getSubtotalAmount(),
+                    saved.getDiscountPercentage(),
+                    saved.getTotalAmount()
+            );
+            saveOutboxEvent(saved.getTenantId(), saved.getId(), event.eventId(), "QuoteCreated", event);
 
-        return saved;
+            return saved;
+        });
     }
 
     @Override
@@ -143,13 +153,13 @@ public class QuoteApplicationService implements CreateQuoteUseCase, ManageQuoteU
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<Quote> listMyQuotes(UUID userId) {
         if (userId == null) {
             return List.of();
         }
         java.util.Set<UUID> myOrderIds = java.util.Set.copyOf(workOrderClient.listMyWorkOrderIds());
-        return quoteRepository.findAll().stream()
+        List<Quote> quotes = executeInReadTransaction(quoteRepository::findAll);
+        return quotes.stream()
                 .filter(q -> myOrderIds.contains(q.getWorkOrderId())
                         || workOrderClient.getWorkOrder(q.getWorkOrderId())
                                 .map(wo -> userId.equals(wo.customerId()))
@@ -158,34 +168,56 @@ public class QuoteApplicationService implements CreateQuoteUseCase, ManageQuoteU
     }
 
     @Override
-    @Transactional
     public Quote syncQuote(UUID quoteId) {
-        Quote quote = getQuote(quoteId);
+        Quote quote = executeInReadTransaction(() -> getQuote(quoteId));
         WorkOrderClientPort.WorkOrderDetail workOrder = workOrderClient.getWorkOrder(quote.getWorkOrderId())
                 .orElseThrow(() -> new QuoteNotFoundException("Work order not found with ID: " + quote.getWorkOrderId()));
-        List<QuoteItem> refreshedItems = new ArrayList<>();
-        if (workOrder.items() != null) {
-            for (WorkOrderClientPort.WorkOrderItem item : workOrder.items()) {
-                QuoteItemType type;
-                try {
-                    type = QuoteItemType.valueOf(item.type().toUpperCase());
-                } catch (Exception e) {
-                    type = QuoteItemType.SERVICE;
-                }
-                refreshedItems.add(new QuoteItem(
-                        UUID.randomUUID(),
-                        quote.getTenantId(),
-                        quote.getId(),
-                        type,
-                        item.description() != null ? item.description() : "Item",
-                        item.quantity() != null ? item.quantity() : BigDecimal.ONE,
-                        item.unitPrice() != null ? item.unitPrice() : BigDecimal.ZERO,
-                        item.subtotal()
-                ));
-            }
+        List<QuoteItem> refreshedItems = mapWorkOrderItems(quote.getTenantId(), quote.getId(), workOrder.items());
+        return executeInWriteTransaction(() -> {
+            Quote current = getQuote(quoteId);
+            current.syncItems(refreshedItems);
+            return quoteRepository.save(current);
+        });
+    }
+
+    private List<QuoteItem> mapWorkOrderItems(UUID tenantId, UUID quoteId, List<WorkOrderClientPort.WorkOrderItem> items) {
+        List<QuoteItem> mapped = new ArrayList<>();
+        if (items == null) {
+            return mapped;
         }
-        quote.syncItems(refreshedItems);
-        return quoteRepository.save(quote);
+        for (WorkOrderClientPort.WorkOrderItem item : items) {
+            QuoteItemType type;
+            try {
+                type = QuoteItemType.valueOf(item.type().toUpperCase());
+            } catch (Exception e) {
+                type = QuoteItemType.SERVICE;
+            }
+            mapped.add(new QuoteItem(
+                    UUID.randomUUID(),
+                    tenantId,
+                    quoteId,
+                    type,
+                    item.description() != null ? item.description() : "Item",
+                    item.quantity() != null ? item.quantity() : BigDecimal.ONE,
+                    item.unitPrice() != null ? item.unitPrice() : BigDecimal.ZERO,
+                    item.subtotal()
+            ));
+        }
+        return mapped;
+    }
+
+    private <T> T executeInWriteTransaction(Supplier<T> action) {
+        if (writeTransactionTemplate == null) {
+            return action.get();
+        }
+        return writeTransactionTemplate.execute(status -> action.get());
+    }
+
+    private <T> T executeInReadTransaction(Supplier<T> action) {
+        if (readTransactionTemplate == null) {
+            return action.get();
+        }
+        return readTransactionTemplate.execute(status -> action.get());
     }
 
     @Override
