@@ -7,6 +7,7 @@ import com.erp.billingservice.domain.model.Payment;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 public record VoucherResponse(
@@ -36,7 +37,10 @@ public record VoucherResponse(
     }
 
     public static VoucherResponse from(Invoice invoice, List<Payment> paymentsList) {
-        BigDecimal totalPaid = paymentsList.stream()
+        Objects.requireNonNull(invoice, "invoice must not be null");
+        List<Payment> safePayments = paymentsList != null ? paymentsList : List.of();
+
+        BigDecimal totalPaid = safePayments.stream()
                 .map(Payment::getAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
@@ -60,9 +64,9 @@ public record VoucherResponse(
         String seriesStr = invoice.getSeries().getValue();
         String fiscalNumber = seriesStr + "-" + correlativeStr;
 
-        String docType = (invoice.getCustomerDocument() != null && invoice.getCustomerDocument().length() == 11) ? "RUC" : "DNI";
+        String docType = resolveDocumentType(invoice.getCustomerDocument());
 
-        List<PaymentItem> paymentItems = paymentsList.stream()
+        List<PaymentItem> paymentItems = safePayments.stream()
                 .map(p -> new PaymentItem(
                         p.getId(),
                         p.getAmount(),
@@ -89,5 +93,19 @@ public record VoucherResponse(
                 totalPaid,
                 balance
         );
+    }
+
+    private static String resolveDocumentType(String document) {
+        if (document == null) {
+            return "DOC";
+        }
+        String trimmed = document.trim();
+        if (trimmed.length() == 11) {
+            return "RUC";
+        }
+        if (trimmed.length() == 8) {
+            return "DNI";
+        }
+        return "DOC";
     }
 }

@@ -11,9 +11,12 @@ import com.erp.billingservice.infrastructure.persistence.repository.SpringDataQu
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -96,5 +99,41 @@ class QuotePersistenceAdapterTest {
         List<Quote> results = adapter.findByBranchId(branchId, QuoteStatus.DRAFT);
 
         assertThat(results).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("Should find paginated quotes by branch and cap page size")
+    void shouldFindPaginatedQuotesByBranchAndCapSize() {
+        Quote quote = Quote.create(tenantId, workOrderId, branchId, BigDecimal.ZERO, null, List.of());
+        QuoteEntity entity = QuoteEntityMapper.toEntity(quote);
+
+        when(repository.findByBranchIdAndStatus(any(UUID.class), any(String.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(entity)));
+
+        List<Quote> results = adapter.findByBranchId(branchId, QuoteStatus.DRAFT, 0, 250);
+
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        verify(repository).findByBranchIdAndStatus(any(UUID.class), any(String.class), pageableCaptor.capture());
+
+        assertThat(results).hasSize(1);
+        assertThat(pageableCaptor.getValue().getPageSize()).isEqualTo(100);
+    }
+
+    @Test
+    @DisplayName("Should find paginated quotes across all branches")
+    void shouldFindAllPaginated() {
+        Quote quote = Quote.create(tenantId, workOrderId, branchId, BigDecimal.ZERO, null, List.of());
+        QuoteEntity entity = QuoteEntityMapper.toEntity(quote);
+
+        when(repository.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of(entity)));
+
+        List<Quote> results = adapter.findAll(null, 1, 20);
+
+        ArgumentCaptor<Pageable> pageableCaptor = ArgumentCaptor.forClass(Pageable.class);
+        verify(repository).findAll(pageableCaptor.capture());
+
+        assertThat(results).hasSize(1);
+        assertThat(pageableCaptor.getValue().getPageNumber()).isEqualTo(1);
+        assertThat(pageableCaptor.getValue().getPageSize()).isEqualTo(20);
     }
 }

@@ -2,6 +2,7 @@ package com.erp.billingservice.application.service;
 
 import com.erp.billingservice.domain.exception.DomainValidationException;
 import com.erp.billingservice.domain.exception.QuoteNotFoundException;
+import com.erp.billingservice.domain.exception.QuoteNotFoundException;
 import com.erp.billingservice.domain.model.Quote;
 import com.erp.billingservice.domain.model.QuoteItem;
 import com.erp.billingservice.domain.model.QuoteItemType;
@@ -25,6 +26,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -76,13 +78,24 @@ class ManageQuoteServiceTest {
     }
 
     @Test
-    @DisplayName("Should list quotes by branch and status")
+    @DisplayName("Should list quotes by branch and status with default pagination")
     void shouldListQuotes() {
         Quote quote = Quote.create(tenantId, UUID.randomUUID(), branchId, BigDecimal.ZERO, null, List.of());
-        when(quoteRepository.findByBranchId(branchId, QuoteStatus.DRAFT)).thenReturn(List.of(quote));
+        when(quoteRepository.findByBranchId(branchId, QuoteStatus.DRAFT, 0, 100)).thenReturn(List.of(quote));
 
         List<Quote> results = quoteService.listQuotes(branchId, QuoteStatus.DRAFT);
         assertThat(results).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("Should list paginated quotes across all branches when branchId is null")
+    void shouldListPaginatedQuotesWithoutBranch() {
+        Quote quote = Quote.create(tenantId, UUID.randomUUID(), branchId, BigDecimal.ZERO, null, List.of());
+        when(quoteRepository.findAll(QuoteStatus.APPROVED, 1, 25)).thenReturn(List.of(quote));
+
+        List<Quote> results = quoteService.listQuotes(null, QuoteStatus.APPROVED, 1, 25);
+        assertThat(results).hasSize(1);
+        verify(quoteRepository).findAll(QuoteStatus.APPROVED, 1, 25);
     }
 
     @Test
@@ -130,5 +143,35 @@ class ManageQuoteServiceTest {
         assertThat(canceled.getCanceledAt()).isNotNull();
 
         verify(outboxRepository).save(eq(tenantId), eq(canceled.getId()), any(UUID.class), eq("QuoteCanceled"), anyString());
+    }
+
+    @Test
+    @DisplayName("Should sync quote items from work order client")
+    void shouldSyncQuoteItems() {
+        UUID workOrderId = UUID.randomUUID();
+        Quote quote = Quote.create(tenantId, workOrderId, branchId, BigDecimal.ZERO, null, List.of());
+
+        when(quoteRepository.findById(quoteId)).thenReturn(Optional.of(quote));
+        when(workOrderClient.getWorkOrder(workOrderId)).thenReturn(Optional.of(
+                new WorkOrderClientPort.WorkOrderDetail(
+                        workOrderId, "WO-001", "OPEN", branchId, UUID.randomUUID(), "Customer", "12345678",
+                        List.of(new WorkOrderClientPort.WorkOrderItem("SERVICE", "Alignment", BigDecimal.ONE, new BigDecimal("120.00"), null))
+                )
+        ));
+        when(quoteRepository.save(any(Quote.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        Quote synced = quoteService.syncQuote(quoteId);
+
+        assertThat(synced.getItems()).hasSize(1);
+        assertThat(synced.getTotalAmount()).isEqualByComparingTo(new BigDecimal("120.00"));
+    }
+
+    @Test
+    @DisplayName("Should throw QuoteNotFoundException when quote does not exist")
+    void shouldThrowWhenQuoteNotFound() {
+        when(quoteRepository.findById(quoteId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> quoteService.getQuote(quoteId))
+                .isInstanceOf(QuoteNotFoundException.class);
     }
 }
