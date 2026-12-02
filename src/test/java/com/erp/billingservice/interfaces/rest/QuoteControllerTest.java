@@ -103,7 +103,8 @@ class QuoteControllerTest {
     @DisplayName("GET /api/v1/quotes?branchId={branchId} lists quotes for a branch")
     void shouldListQuotesByBranch() throws Exception {
         Quote quote = Quote.create(tenantId, workOrderId, branchId, BigDecimal.ZERO, null, List.of());
-        when(manageQuoteUseCase.listQuotes(eq(branchId), any())).thenReturn(List.of(quote));
+        when(manageQuoteUseCase.listQuotes(eq(branchId), any(), any(Integer.class), any(Integer.class)))
+                .thenReturn(List.of(quote));
 
         mockMvc.perform(get("/api/v1/quotes")
                         .param("branchId", branchId.toString()))
