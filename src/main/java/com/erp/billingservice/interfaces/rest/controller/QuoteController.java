@@ -77,9 +77,12 @@ public class QuoteController {
     public ResponseEntity<List<QuoteResponse>> listQuotes(
             @RequestParam(required = false) UUID branchId,
             @RequestParam(required = false) QuoteStatus status,
-            @RequestParam(required = false) Instant updatedSince
+            @RequestParam(required = false) Instant updatedSince,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size
     ) {
-        List<Quote> quotes = manageQuoteUseCase.listQuotes(branchId, status);
+        int safeSize = Math.min(Math.max(1, size), 100);
+        List<Quote> quotes = manageQuoteUseCase.listQuotes(branchId, status, Math.max(0, page), safeSize);
         return ResponseEntity.ok(quotes.stream()
                 .filter(q -> updatedSince == null || !lastUpdatedAt(q).isBefore(updatedSince))
                 .map(QuoteResponse::from).toList());

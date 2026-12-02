@@ -130,12 +130,16 @@ public class QuoteApplicationService implements CreateQuoteUseCase, ManageQuoteU
     @Override
     @Transactional(readOnly = true)
     public List<Quote> listQuotes(UUID branchId, QuoteStatus status) {
+        return listQuotes(branchId, status, 0, 100);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Quote> listQuotes(UUID branchId, QuoteStatus status, int page, int size) {
         if (branchId == null) {
-            return quoteRepository.findAll().stream()
-                    .filter(q -> status == null || status == q.getStatus())
-                    .toList();
+            return quoteRepository.findAll(status, page, size);
         }
-        return quoteRepository.findByBranchId(branchId, status);
+        return quoteRepository.findByBranchId(branchId, status, page, size);
     }
 
     @Override
