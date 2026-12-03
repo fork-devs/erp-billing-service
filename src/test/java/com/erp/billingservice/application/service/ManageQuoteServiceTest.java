@@ -76,13 +76,24 @@ class ManageQuoteServiceTest {
     }
 
     @Test
-    @DisplayName("Should list quotes by branch and status")
+    @DisplayName("Should list quotes by branch and status with default pagination")
     void shouldListQuotes() {
         Quote quote = Quote.create(tenantId, UUID.randomUUID(), branchId, BigDecimal.ZERO, null, List.of());
-        when(quoteRepository.findByBranchId(branchId, QuoteStatus.DRAFT)).thenReturn(List.of(quote));
+        when(quoteRepository.findByBranchId(branchId, QuoteStatus.DRAFT, 0, 100)).thenReturn(List.of(quote));
 
         List<Quote> results = quoteService.listQuotes(branchId, QuoteStatus.DRAFT);
         assertThat(results).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("Should list paginated quotes across all branches when branchId is null")
+    void shouldListPaginatedQuotesWithoutBranch() {
+        Quote quote = Quote.create(tenantId, UUID.randomUUID(), branchId, BigDecimal.ZERO, null, List.of());
+        when(quoteRepository.findAll(QuoteStatus.APPROVED, 1, 25)).thenReturn(List.of(quote));
+
+        List<Quote> results = quoteService.listQuotes(null, QuoteStatus.APPROVED, 1, 25);
+        assertThat(results).hasSize(1);
+        verify(quoteRepository).findAll(QuoteStatus.APPROVED, 1, 25);
     }
 
     @Test
