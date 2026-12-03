@@ -163,4 +163,35 @@ class QuoteControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CANCELED"));
     }
+
+    @Test
+    @DisplayName("GET /api/v1/quotes caps requested page size at 100")
+    void shouldCapListQuotesPageSize() throws Exception {
+        when(manageQuoteUseCase.listQuotes(any(), any(), eq(1), eq(100))).thenReturn(List.of());
+
+        mockMvc.perform(get("/api/v1/quotes")
+                        .param("page", "1")
+                        .param("size", "250"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("PUT /api/v1/quotes/{id} returns 412 when If-Match ETag mismatches")
+    void shouldReturnPreconditionFailedWhenIfMatchMismatches() throws Exception {
+        Quote quote = Quote.create(tenantId, workOrderId, branchId, BigDecimal.ZERO, null, List.of());
+        when(manageQuoteUseCase.getQuote(quoteId)).thenReturn(quote);
+
+        String json = """
+                {
+                    "discountPercentage": 10.0,
+                    "notes": "Mismatch test"
+                }
+                """;
+
+        mockMvc.perform(put("/api/v1/quotes/" + quoteId)
+                        .header("If-Match", "\"stale-etag\"")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json))
+                .andExpect(status().isPreconditionFailed());
+    }
 }
