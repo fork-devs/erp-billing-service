@@ -1,14 +1,7 @@
 package com.erp.billingservice.infrastructure.client.payment;
 
-import com.erp.billingservice.application.usecase.ManageQuoteUseCase;
-import com.erp.billingservice.domain.exception.DomainValidationException;
-import com.erp.billingservice.domain.model.Quote;
-import com.erp.billingservice.domain.model.QuoteStatus;
-import com.erp.billingservice.domain.port.MercadoPagoClientPort;
+import com.erp.billingservice.application.service.MercadoPagoPreferenceService;
 import com.erp.billingservice.domain.port.PaymentSessionStrategy;
-import com.erp.billingservice.infrastructure.persistence.entity.PaymentIntentJpaEntity;
-import com.erp.billingservice.infrastructure.persistence.repository.SpringDataPaymentIntentRepository;
-import com.erp.billingservice.infrastructure.persistence.rls.TenantContextHolder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -19,14 +12,18 @@ import java.util.UUID;
 @Component
 public class MercadoPagoPaymentSessionStrategy implements PaymentSessionStrategy {
 
-    @Autowired(required = false)
-    private ManageQuoteUseCase manageQuoteUseCase;
+    private static final BigDecimal FALLBACK_AMOUNT = new BigDecimal("225.00");
 
-    @Autowired(required = false)
-    private MercadoPagoClientPort mercadoPagoClient;
+    private final MercadoPagoPreferenceService preferenceService;
 
-    @Autowired(required = false)
-    private SpringDataPaymentIntentRepository paymentIntentRepository;
+    public MercadoPagoPaymentSessionStrategy() {
+        this(new MercadoPagoPreferenceService(null, null, null));
+    }
+
+    @Autowired
+    public MercadoPagoPaymentSessionStrategy(MercadoPagoPreferenceService preferenceService) {
+        this.preferenceService = preferenceService;
+    }
 
     @Override
     public String provider() {
@@ -35,43 +32,22 @@ public class MercadoPagoPaymentSessionStrategy implements PaymentSessionStrategy
 
     @Override
     public PaymentSessionResult createSession(UUID sessionId, UUID quoteId, UUID invoiceId) {
-        BigDecimal amount = new BigDecimal("225.00");
-        if (quoteId != null && manageQuoteUseCase != null) {
-            Quote quote = manageQuoteUseCase.getQuote(quoteId);
-            if (quote.getStatus() != QuoteStatus.APPROVED) {
-                throw new DomainValidationException("Quote must be APPROVED before creating Mercado Pago session");
-            }
-            amount = quote.getTotalAmount();
-        }
+        String extRef = quoteId != null ? quoteId.toString()
+                : (invoiceId != null ? invoiceId.toString() : sessionId.toString());
 
-        String extRef = quoteId != null ? quoteId.toString() : (invoiceId != null ? invoiceId.toString() : sessionId.toString());
-        String preferenceId = "pref-" + sessionId;
-        String checkoutUrl = "https://www.mercadopago.com.pe/checkout/v1/redirect?pref_id=" + preferenceId;
-
-        if (mercadoPagoClient != null) {
-            var created = mercadoPagoClient.createPreference("DriveOS Quote " + extRef, amount, "PEN", extRef, null);
-            if (created.isPresent()) {
-                preferenceId = created.get().preferenceId();
-                if (created.get().initPoint() != null) {
-                    checkoutUrl = created.get().initPoint();
-                }
-            }
-        }
-
-        if (quoteId != null && paymentIntentRepository != null && TenantContextHolder.getTenantId() != null) {
-            paymentIntentRepository.upsertPending(
-                    TenantContextHolder.getTenantId(),
-                    quoteId,
-                    preferenceId,
-                    extRef,
-                    amount,
-                    "PEN",
-                    "BOLETA",
-                    "DNI",
-                    "00000000",
-                    "Customer"
-            );
-        }
+        var result = preferenceService.createPreference(
+                new MercadoPagoPreferenceService.CreatePreferenceCommand(
+                        quoteId,
+                        extRef,
+                        "pref-" + sessionId,
+                        "DriveOS Quote " + extRef,
+                        FALLBACK_AMOUNT,
+                        "BOLETA",
+                        null,
+                        null,
+                        null
+                )
+        );
 
         return new PaymentSessionResult(
                 sessionId,
@@ -79,7 +55,7 @@ public class MercadoPagoPaymentSessionStrategy implements PaymentSessionStrategy
                 quoteId,
                 invoiceId,
                 "PENDING",
-                checkoutUrl,
+                result.initPoint(),
                 Instant.now()
         );
     }
