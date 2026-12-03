@@ -1,13 +1,8 @@
 package com.erp.billingservice.interfaces.rest.controller;
 
-import com.erp.billingservice.application.usecase.ManageQuoteUseCase;
-import com.erp.billingservice.domain.exception.DomainValidationException;
-import com.erp.billingservice.domain.model.Quote;
-import com.erp.billingservice.domain.model.QuoteStatus;
-import com.erp.billingservice.domain.port.MercadoPagoClientPort;
-import com.erp.billingservice.infrastructure.persistence.entity.PaymentIntentJpaEntity;
-import com.erp.billingservice.infrastructure.persistence.repository.SpringDataPaymentIntentRepository;
-import com.erp.billingservice.infrastructure.persistence.rls.TenantContextHolder;
+import com.erp.billingservice.application.service.MercadoPagoPreferenceService;
+import com.erp.billingservice.interfaces.rest.dto.CreateMercadoPagoPreferenceRequest;
+import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,7 +13,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
@@ -26,84 +20,49 @@ import java.util.UUID;
 @RequestMapping("/api/v1/payments/mercadopago")
 public class MercadoPagoPreferenceController {
 
-    private final ManageQuoteUseCase manageQuoteUseCase;
-    private final SpringDataPaymentIntentRepository paymentIntentRepository;
+    private static final BigDecimal FALLBACK_AMOUNT = new BigDecimal("225.00");
 
-    @Autowired(required = false)
-    private MercadoPagoClientPort mercadoPagoClient;
+    private final MercadoPagoPreferenceService preferenceService;
 
     public MercadoPagoPreferenceController() {
-        this(null, null);
+        this(new MercadoPagoPreferenceService(null, null, null));
     }
 
     @Autowired
-    public MercadoPagoPreferenceController(
-            @Autowired(required = false) ManageQuoteUseCase manageQuoteUseCase,
-            @Autowired(required = false) SpringDataPaymentIntentRepository paymentIntentRepository) {
-        this.manageQuoteUseCase = manageQuoteUseCase;
-        this.paymentIntentRepository = paymentIntentRepository;
+    public MercadoPagoPreferenceController(MercadoPagoPreferenceService preferenceService) {
+        this.preferenceService = preferenceService;
     }
 
     @PostMapping("/preferences")
     @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR', 'CUSTOMER', 'CLIENTE')")
-    public ResponseEntity<Map<String, Object>> createPreference(@RequestBody(required = false) Map<String, Object> request) {
-        String quoteIdStr = request != null && request.containsKey("quoteId")
-                ? String.valueOf(request.get("quoteId"))
-                : UUID.randomUUID().toString();
-        UUID quoteId = UUID.fromString(quoteIdStr);
-        BigDecimal amount = new BigDecimal("225.00");
+    public ResponseEntity<Map<String, Object>> createPreference(
+            @Valid @RequestBody(required = false) CreateMercadoPagoPreferenceRequest request
+    ) {
+        UUID quoteId = request != null && request.quoteId() != null
+                ? request.quoteId()
+                : UUID.randomUUID();
 
-        if (manageQuoteUseCase != null) {
-            Quote quote = manageQuoteUseCase.getQuote(quoteId);
-            if (quote.getStatus() != QuoteStatus.APPROVED) {
-                throw new DomainValidationException("Quote must be APPROVED before creating Mercado Pago preference");
-            }
-            amount = quote.getTotalAmount();
-        }
-
-        String preferenceId = "pref-" + UUID.randomUUID();
-        String initPoint = "https://www.mercadopago.com.pe/checkout/v1/redirect?pref_id=" + preferenceId;
-        String sandboxInitPoint = "https://sandbox.mercadopago.com.pe/checkout/v1/redirect?pref_id=" + preferenceId;
-        String externalRef = quoteId.toString();
-
-        if (mercadoPagoClient != null) {
-            String title = request != null && request.get("description") != null
-                    ? String.valueOf(request.get("description"))
-                    : "DriveOS Quote " + quoteId;
-            var created = mercadoPagoClient.createPreference(title, amount, "PEN", externalRef, null);
-            if (created.isPresent()) {
-                preferenceId = created.get().preferenceId();
-                if (created.get().initPoint() != null) {
-                    initPoint = created.get().initPoint();
-                }
-                if (created.get().sandboxInitPoint() != null) {
-                    sandboxInitPoint = created.get().sandboxInitPoint();
-                }
-            }
-        }
-
-        if (paymentIntentRepository != null && TenantContextHolder.getTenantId() != null) {
-            paymentIntentRepository.upsertPending(
-                    TenantContextHolder.getTenantId(),
-                    quoteId,
-                    preferenceId,
-                    externalRef,
-                    amount,
-                    "PEN",
-                    request != null && request.get("type") != null ? String.valueOf(request.get("type")) : "RECEIPT",
-                    request != null && request.get("customerDocumentType") != null ? String.valueOf(request.get("customerDocumentType")) : "DNI",
-                    request != null && request.get("customerDocumentNumber") != null ? String.valueOf(request.get("customerDocumentNumber")) : "00000000",
-                    request != null && request.get("customerName") != null ? String.valueOf(request.get("customerName")) : "Customer"
-            );
-        }
+        var result = preferenceService.createPreference(
+                new MercadoPagoPreferenceService.CreatePreferenceCommand(
+                        quoteId,
+                        quoteId.toString(),
+                        "pref-" + UUID.randomUUID(),
+                        request != null ? request.description() : null,
+                        FALLBACK_AMOUNT,
+                        request != null ? request.type() : null,
+                        request != null ? request.customerDocumentType() : null,
+                        request != null ? request.customerDocumentNumber() : null,
+                        request != null ? request.customerName() : null
+                )
+        );
 
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
-                "preferenceId", preferenceId,
-                "initPoint", initPoint,
-                "sandboxInitPoint", sandboxInitPoint,
-                "amount", amount,
-                "currency", "PEN",
-                "externalReference", externalRef
+                "preferenceId", result.preferenceId(),
+                "initPoint", result.initPoint(),
+                "sandboxInitPoint", result.sandboxInitPoint(),
+                "amount", result.amount(),
+                "currency", result.currency(),
+                "externalReference", result.externalReference()
         ));
     }
 }

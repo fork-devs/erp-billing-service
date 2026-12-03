@@ -3,6 +3,7 @@ package com.erp.billingservice.application.service;
 import com.erp.billingservice.application.usecase.ExecuteCheckoutUseCase;
 import com.erp.billingservice.domain.exception.QuoteConflictException;
 import com.erp.billingservice.domain.exception.QuoteNotFoundException;
+import com.erp.billingservice.domain.exception.TenantContextMissingException;
 import com.erp.billingservice.domain.model.*;
 import com.erp.billingservice.domain.port.*;
 import com.erp.billingservice.infrastructure.persistence.rls.TenantContextHolder;
@@ -181,5 +182,64 @@ class ExecuteCheckoutServiceTest {
         assertThat(result.invoice()).isEqualTo(existingInvoice);
         assertThat(result.payment()).isEqualTo(existingPayment);
         verifyNoInteractions(mercadoPagoClient);
+    }
+
+    @Test
+    @DisplayName("Should reject Mercado Pago checkout when payment is not approved")
+    void shouldRejectUnapprovedMercadoPagoPayment() {
+        QuoteItem item = new QuoteItem(UUID.randomUUID(), tenantId, null, QuoteItemType.SERVICE,
+                "Inspection", BigDecimal.ONE, new BigDecimal("150.00"), null);
+        Quote quote = Quote.create(tenantId, workOrderId, branchId, BigDecimal.ZERO, null, List.of(item));
+        quote.approve();
+
+        when(quoteRepository.findById(quoteId)).thenReturn(Optional.of(quote));
+        when(invoiceRepository.findByQuoteId(quoteId)).thenReturn(Optional.empty());
+        when(mercadoPagoClient.verifyPayment("mp-pending")).thenReturn(Optional.of(
+                new MercadoPagoClientPort.PaymentVerification("mp-pending", "pending", new BigDecimal("150.00"), "card", "PEN")
+        ));
+
+        ExecuteCheckoutUseCase.MercadoPagoCheckoutCommand command = new ExecuteCheckoutUseCase.MercadoPagoCheckoutCommand(
+                quoteId, VoucherType.RECEIPT, "DNI", "48765432", "Maria Fernandez", "mp-pending"
+        );
+
+        assertThatThrownBy(() -> checkoutService.executeMercadoPagoCheckout(command))
+                .isInstanceOf(QuoteConflictException.class)
+                .hasMessageContaining("is not approved");
+    }
+
+    @Test
+    @DisplayName("Should reject Mercado Pago checkout when payment amount mismatches quote total")
+    void shouldRejectMismatchedMercadoPagoAmount() {
+        QuoteItem item = new QuoteItem(UUID.randomUUID(), tenantId, null, QuoteItemType.SERVICE,
+                "Inspection", BigDecimal.ONE, new BigDecimal("150.00"), null);
+        Quote quote = Quote.create(tenantId, workOrderId, branchId, BigDecimal.ZERO, null, List.of(item));
+        quote.approve();
+
+        when(quoteRepository.findById(quoteId)).thenReturn(Optional.of(quote));
+        when(invoiceRepository.findByQuoteId(quoteId)).thenReturn(Optional.empty());
+        when(mercadoPagoClient.verifyPayment("mp-mismatch")).thenReturn(Optional.of(
+                new MercadoPagoClientPort.PaymentVerification("mp-mismatch", "approved", new BigDecimal("99.00"), "card", "PEN")
+        ));
+
+        ExecuteCheckoutUseCase.MercadoPagoCheckoutCommand command = new ExecuteCheckoutUseCase.MercadoPagoCheckoutCommand(
+                quoteId, VoucherType.RECEIPT, "DNI", "48765432", "Maria Fernandez", "mp-mismatch"
+        );
+
+        assertThatThrownBy(() -> checkoutService.executeMercadoPagoCheckout(command))
+                .isInstanceOf(QuoteConflictException.class)
+                .hasMessageContaining("does not match quote total");
+    }
+
+    @Test
+    @DisplayName("Should throw when tenant context is missing during direct checkout")
+    void shouldFailWhenTenantContextMissing() {
+        TenantContextHolder.clear();
+
+        ExecuteCheckoutUseCase.DirectCheckoutCommand command = new ExecuteCheckoutUseCase.DirectCheckoutCommand(
+                quoteId, VoucherType.RECEIPT, "DNI", "48765432", "Maria Fernandez", "CASH"
+        );
+
+        assertThatThrownBy(() -> checkoutService.executeDirectCheckout(command))
+                .isInstanceOf(TenantContextMissingException.class);
     }
 }
