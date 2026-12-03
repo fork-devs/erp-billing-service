@@ -2,6 +2,7 @@ package com.erp.billingservice.application.service;
 
 import com.erp.billingservice.domain.exception.DomainValidationException;
 import com.erp.billingservice.domain.exception.QuoteNotFoundException;
+import com.erp.billingservice.domain.exception.QuoteNotFoundException;
 import com.erp.billingservice.domain.model.Quote;
 import com.erp.billingservice.domain.model.QuoteItem;
 import com.erp.billingservice.domain.model.QuoteItemType;
@@ -25,6 +26,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -141,5 +143,35 @@ class ManageQuoteServiceTest {
         assertThat(canceled.getCanceledAt()).isNotNull();
 
         verify(outboxRepository).save(eq(tenantId), eq(canceled.getId()), any(UUID.class), eq("QuoteCanceled"), anyString());
+    }
+
+    @Test
+    @DisplayName("Should sync quote items from work order client")
+    void shouldSyncQuoteItems() {
+        UUID workOrderId = UUID.randomUUID();
+        Quote quote = Quote.create(tenantId, workOrderId, branchId, BigDecimal.ZERO, null, List.of());
+
+        when(quoteRepository.findById(quoteId)).thenReturn(Optional.of(quote));
+        when(workOrderClient.getWorkOrder(workOrderId)).thenReturn(Optional.of(
+                new WorkOrderClientPort.WorkOrderDetail(
+                        workOrderId, "WO-001", "OPEN", branchId, UUID.randomUUID(), "Customer", "12345678",
+                        List.of(new WorkOrderClientPort.WorkOrderItem("SERVICE", "Alignment", BigDecimal.ONE, new BigDecimal("120.00"), null))
+                )
+        ));
+        when(quoteRepository.save(any(Quote.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        Quote synced = quoteService.syncQuote(quoteId);
+
+        assertThat(synced.getItems()).hasSize(1);
+        assertThat(synced.getTotalAmount()).isEqualByComparingTo(new BigDecimal("120.00"));
+    }
+
+    @Test
+    @DisplayName("Should throw QuoteNotFoundException when quote does not exist")
+    void shouldThrowWhenQuoteNotFound() {
+        when(quoteRepository.findById(quoteId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> quoteService.getQuote(quoteId))
+                .isInstanceOf(QuoteNotFoundException.class);
     }
 }
